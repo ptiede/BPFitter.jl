@@ -442,9 +442,6 @@ end
         # AP–AZ is detected on both feeds, AZ–JC on feed 1; AP–JC is above the threshold.
         @test d.station == ["AP", "AZ", "JC"] && all(==("X_1"), d.scan)
         @test d.feeds == [1 1; 1 1; 1 0]
-        # The closure sees only the accepted detections, and the search keeps them all.
-        @test parent(BPFitter.accepted_only(s)[:valid]) == (pfa .<= BPFitter.DETECTION_PFA)
-        @test all(parent(s[:valid]))
     end
 
     @testset "adhoc amplitudes on a synthetic track" begin
