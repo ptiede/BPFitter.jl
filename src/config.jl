@@ -160,10 +160,16 @@ Reduction:
   phase level and a delay per scan beside its bandpass.
 - `quantization_efficiency`: a number, or station => number, for
   `Gustavo.apriori_calibrate!`; `nothing` when `apriori` is `false`.
+- `tsys`: how `Gustavo.apriori_calibrate!` places the ANTAB system
+  temperatures on the visibilities, one of [`TSYS_RULES`](@ref); `nothing`
+  when `apriori` is `false`.
+- `tsys_margin`: how far (s) outside each scan the ANTAB rows are read, so
+  that an interpolating `tsys` rule has rows either side of a scan that holds
+  none.
 - `priors`: [`BandpassPriors`](@ref).
 - `watch_stations`: stations whose baselines get before/after plots.
 """
-struct TrackConfig{B, Q, P, L}
+struct TrackConfig{B, Q, T, P, L}
     name::String
     data::String
     antab::Union{Nothing, String}
@@ -188,6 +194,8 @@ struct TrackConfig{B, Q, P, L}
     adhoc::Bool
     scan_terms::Dict{String, Vector{UnitRange{Int}}}
     quantization_efficiency::Q
+    tsys::T
+    tsys_margin::Float64
     priors::P
     watch_stations::Vector{String}
 end
@@ -219,7 +227,7 @@ const TRACK_KEYS = (
     "label", "data", "antab", "apriori", "output", "corrected", "export_name", "averaged",
     "averaged_name", "average_seconds", "ref_ant", "breaks",
     "feed_flags", "station_flags", "scan_flags", "time_flags", "skip_sources", "apply_only_sources",
-    "apply_only_scans", "scan_delays", "closure_loss", "adhoc", "scan_terms", "quantization_efficiency", "priors",
+    "apply_only_scans", "scan_delays", "closure_loss", "adhoc", "scan_terms", "quantization_efficiency", "tsys", "tsys_margin_minutes", "priors",
     "watch_stations",
 )
 const TOP_KEYS = ("defaults", "tracks", "breaks", "sefd")
@@ -274,7 +282,7 @@ function _track_config(name, t, root)
     apriori = get(t, "apriori", true)
     apriori isa Bool || error("track $name: `apriori` must be true or false, not $(repr(apriori))")
     if !apriori
-        for k in ("antab", "quantization_efficiency")
+        for k in ("antab", "quantization_efficiency", "tsys", "tsys_margin_minutes")
             haskey(t, k) && error("track $name sets `apriori = false`, which reads no ANTAB file, and also `$k`; remove one")
         end
     end
@@ -300,6 +308,8 @@ function _track_config(name, t, root)
         get(t, "adhoc", false),
         Dict{String, Vector{UnitRange{Int}}}(String(st) => [g[1]:g[2] for g in groups] for (st, groups) in get(t, "scan_terms", Dict())),
         q isa AbstractDict ? Dict(String(k) => v for (k, v) in q) : q,
+        apriori ? _tsys_rule(get(t, "tsys", "scan_mean"), name) : nothing,
+        _tsys_margin(get(t, "tsys_margin_minutes", 60), name),
         priors,
         String.(get(t, "watch_stations", String[])),
     )
@@ -324,6 +334,47 @@ function _closure_loss(name, track)
     name isa AbstractString && haskey(CLOSURE_LOSSES, Symbol(name)) ||
         error("track $track: `closure_loss` must be one of $(join(repr.(string.(keys(CLOSURE_LOSSES))), ", ")), not $(repr(name))")
     return CLOSURE_LOSSES[Symbol(name)]
+end
+
+"""
+    ScanMeanElseLinear()
+
+A `Gustavo.TsysPlacement`: `Gustavo.ScanMean` for a scan that holds a system
+temperature row, and `Gustavo.LinearInTime` for one that holds none.
+"""
+struct ScanMeanElseLinear <: Gustavo.TsysPlacement end
+
+function Gustavo.place_tsys(::ScanMeanElseLinear, rows, values, times, scans, half)
+    inside = Gustavo.place_tsys(Gustavo.ScanMean(), rows, values, times, scans, half)
+    between = Gustavo.place_tsys(Gustavo.LinearInTime(), rows, values, times, scans, half)
+    return ifelse.(isnan.(inside), between, inside)
+end
+
+"""
+    TSYS_RULES
+
+The `tsys` values of a campaign file and the `Gustavo.TsysPlacement` rules they
+select: `scan_mean` (the default) averages the system temperatures inside each
+scan, `linear` interpolates between the rows either side of each visibility, and
+`scan_mean_else_linear` ([`ScanMeanElseLinear`](@ref)) does the first where a
+scan holds a row and the second where it holds none. A station-scan given no
+system temperature is flagged.
+"""
+const TSYS_RULES = (
+    scan_mean = Gustavo.ScanMean(),
+    linear = Gustavo.LinearInTime(),
+    scan_mean_else_linear = ScanMeanElseLinear(),
+)
+
+function _tsys_rule(name, track)
+    name isa AbstractString && haskey(TSYS_RULES, Symbol(name)) ||
+        error("track $track: `tsys` must be one of $(join(repr.(string.(keys(TSYS_RULES))), ", ")), not $(repr(name))")
+    return TSYS_RULES[Symbol(name)]
+end
+
+function _tsys_margin(minutes, track)
+    minutes isa Real && minutes >= 0 || error("track $track: `tsys_margin_minutes` must be a nonnegative number of minutes, not $(repr(minutes))")
+    return 60.0 * minutes
 end
 
 function _average_seconds(Δt, track)

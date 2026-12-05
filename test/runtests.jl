@@ -137,6 +137,7 @@ end
             time_flags = { ST = [[2.5, 2.6], [3, 3.1]] }
             apply_only_sources = ["VARIABLE"]
             closure_loss = "outlier_mixture"
+            tsys = "scan_mean_else_linear"
             """
         )
         c = read_campaign(path)
@@ -156,6 +157,10 @@ end
         @test b.apply_only_sources == ["VARIABLE"]
         @test a.closure_loss isa Gustavo.Fring.LeastSquares
         @test b.closure_loss isa Gustavo.Fring.OutlierMixture
+        @test a.tsys isa Gustavo.ScanMean
+        @test b.tsys isa BPFitter.ScanMeanElseLinear
+        @test a.tsys_margin == 3600.0
+        @test_throws "`tsys_margin_minutes` must be a nonnegative number" read_campaign(write_campaign(mktempdir(), "[tracks.A]\ndata = \"d\"\noutput = \"o\"\ntsys_margin_minutes = -5\n"))
         @test c.search.alpha == 1.0e-4
         @test c.search.min_F == 40.0 && c.search.min_shape_deg == 2.0 && c.search.min_scatter_percent == 5.0 && c.search.tries == 4
         @test c.sefd.stations == Dict("AA" => "ALMA")
@@ -192,6 +197,12 @@ end
         @test_throws "time_flags.ST of track A: a window must be [first, last] hours" read_campaign(reversed)
         @test_throws "`average_seconds` must be a positive number" read_campaign(write_campaign(mktempdir(), "[tracks.A]\ndata = \"d\"\noutput = \"o\"\naverage_seconds = 0\n"))
         @test_throws "`closure_loss` must be one of \"least_squares\", \"soft_l1\"" read_campaign(write_campaign(mktempdir(), "[tracks.A]\ndata = \"d\"\noutput = \"o\"\nclosure_loss = \"l2\"\n"))
+        @test_throws "`tsys` must be one of \"scan_mean\", \"linear\", \"scan_mean_else_linear\", not \"nearest\"" read_campaign(write_campaign(mktempdir(), "[tracks.A]\ndata = \"d\"\noutput = \"o\"\ntsys = \"nearest\"\n"))
+
+        # Rows at 0, 10 and 20 s; scan X holds the one at 10 s and scan Y none.
+        placed = Gustavo.place_tsys(BPFitter.ScanMeanElseLinear(), [0.0, 10.0, 20.0], [1.0, 2.0, 3.0], [9.0, 11.0, 14.0, 16.0], ["X", "X", "Y", "Y"], 0.5)
+        @test placed ≈ [2.0, 2.0, 2.4, 2.6]
+        @test all(isnan, Gustavo.place_tsys(BPFitter.ScanMeanElseLinear(), [10.0], [2.0], [14.0, 16.0], ["Y", "Y"], 0.5))
 
         mkpath(joinpath(dir, "out", "B"))
         write(joinpath(dir, "out", "B", "breaks.toml"), "[breaks]\nST = [20.5]\n")
@@ -291,12 +302,13 @@ end
             """
         )
         cfg = read_campaign(calibrated)["T"]
-        @test !cfg.apriori && isnothing(cfg.quantization_efficiency)
+        @test !cfg.apriori && isnothing(cfg.quantization_efficiency) && isnothing(cfg.tsys)
         for ms in values(prepare_track(cfg).ps)
             @test DimensionalData.metadata(ms[:visibility])[:units] == "Jy"
             @test all(isapprox.(abs.(ms[:visibility]), 1.0; rtol = 1.0e-5))
         end
         @test_throws "also `antab`" read_campaign(write_campaign(mktempdir(), "[tracks.A]\ndata = \"d\"\noutput = \"o\"\napriori = false\nantab = \"a.AN\"\n"))
+        @test_throws "also `tsys`" read_campaign(write_campaign(mktempdir(), "[tracks.A]\ndata = \"d\"\noutput = \"o\"\napriori = false\ntsys = \"linear\"\n"))
         @test_throws "also `quantization_efficiency`" read_campaign(write_campaign(mktempdir(), "[tracks.A]\ndata = \"d\"\noutput = \"o\"\napriori = false\nquantization_efficiency = 0.9\n"))
         @test_throws "must be true or false" read_campaign(write_campaign(mktempdir(), "[tracks.A]\ndata = \"d\"\noutput = \"o\"\napriori = \"no\"\n"))
     end

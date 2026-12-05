@@ -196,8 +196,9 @@ function prepare_track(cfg::TrackConfig)
                 "track $(cfg.name) has no ANTAB file and no simulated one at $antab; run `bpfit sefd` first" :
                 "no ANTAB file at $antab"
         )
-        XRadio.read_antab!(ps, antab; ifs = channel_ifs(ps))
-        foreach(ms -> apriori_calibrate!(ms; cfg.quantization_efficiency), values(ps))
+        margin = cfg.tsys isa Gustavo.ScanMean ? 0.0 : cfg.tsys_margin
+        XRadio.read_antab!(ps, antab; ifs = channel_ifs(ps), margin)
+        foreach(ms -> apriori_calibrate!(ms; cfg.quantization_efficiency, cfg.tsys), values(ps))
     end
     stations = Gustavo.Calibration.DataGeometry(ps).antennas
     for (st, feeds) in cfg.feed_flags, (feed, channels) in feeds
