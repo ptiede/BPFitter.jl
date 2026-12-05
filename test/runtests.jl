@@ -156,7 +156,8 @@ end
         @test isempty(a.time_flags)
         @test b.apply_only_sources == ["VARIABLE"]
         @test a.closure_loss isa Gustavo.Fring.LeastSquares
-        @test b.closure_loss isa Gustavo.Fring.OutlierMixture
+        @test b.closure_loss isa Gustavo.Fring.OutlierMixture && !b.closure_loss.peak_height
+        @test BPFitter.CLOSURE_LOSSES.peak_mixture.peak_height
         @test a.tsys isa Gustavo.ScanMean
         @test b.tsys isa BPFitter.ScanMeanElseLinear
         @test a.tsys_margin == 3600.0

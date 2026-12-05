@@ -12,7 +12,7 @@ averaged = "data/bpcal_avg/{track}"           # band-averaged, 10 s copies; leav
 quantization_efficiency = 1.0
 tsys = "scan_mean"                            # or linear, scan_mean_else_linear
 scan_delays = true
-closure_loss = "least_squares"                # or soft_l1, huber, cauchy, outlier_mixture
+closure_loss = "least_squares"                # or soft_l1, huber, cauchy, outlier_mixture, peak_mixture
 adhoc = false                                 # per-integration phases and amplitudes before the bandpass
 watch_stations = ["S1", "S2"]                 # stations whose baselines get before/after plots
 

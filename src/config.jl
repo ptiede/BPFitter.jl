@@ -319,8 +319,9 @@ end
     CLOSURE_LOSSES
 
 The `closure_loss` values of a campaign file and the `Gustavo.Fring` losses they
-select: `least_squares` (the default), `soft_l1`, `huber`, `cauchy` and
-`outlier_mixture`.
+select: `least_squares` (the default), `soft_l1`, `huber`, `cauchy`,
+`outlier_mixture`, and `peak_mixture`, the mixture that also reads each
+detection's peak height to tell noise peaks from faults.
 """
 const CLOSURE_LOSSES = (
     least_squares = Gustavo.Fring.LeastSquares(),
@@ -328,6 +329,7 @@ const CLOSURE_LOSSES = (
     huber = Gustavo.Fring.Huber(),
     cauchy = Gustavo.Fring.Cauchy(),
     outlier_mixture = Gustavo.Fring.OutlierMixture(),
+    peak_mixture = Gustavo.Fring.OutlierMixture(; peak_height = true),
 )
 
 function _closure_loss(name, track)
