@@ -187,6 +187,7 @@ end
         @test_throws "track A has no `output`" read_campaign(missing_output)
         reversed = write_campaign(mktempdir(), "[tracks.A]\ndata = \"d\"\noutput = \"o\"\ntime_flags = { ST = [[3.1, 3.0]] }\n")
         @test_throws "time_flags.ST of track A: a window must be [first, last] hours" read_campaign(reversed)
+        @test_throws "`average_seconds` must be a positive number" read_campaign(write_campaign(mktempdir(), "[tracks.A]\ndata = \"d\"\noutput = \"o\"\naverage_seconds = 0\n"))
 
         mkpath(joinpath(dir, "out", "B"))
         write(joinpath(dir, "out", "B", "breaks.toml"), "[breaks]\nST = [20.5]\n")
@@ -319,6 +320,8 @@ end
         antab = "antab/{track}.AN"
         output = "out/{track}"
         corrected = "out/corrected/{track}"
+        averaged = "out/averaged/{track}"
+        average_seconds = 15
         ref_ant = "AA"
         [tracks.T]
         $breaks
@@ -388,6 +391,31 @@ end
         @test occursin(r"channel edges[^\n]*\n    none", chi2)
         exported = joinpath(cfg.corrected, "hops_T_SRC_bpcal.uvfits")
         @test 0.8 < BPFitter.scan_chi2(BPFitter.track_tss(load_uvfits(exported))) |> (q -> q.chi2 / q.dof) < 1.25
+        # The averaged copy holds, per 15 s bin of a scan and over the band, the
+        # weighted mean of the exported samples.
+        full_ps = load_uvfits(exported)
+        avg_ps = load_uvfits(joinpath(cfg.averaged, "hops_T_SRC_bpcal_avg.uvfits"))
+        @test collect(keys(avg_ps)) == collect(keys(full_ps))
+        @test sum(ms -> length(unique(BPFitter.scan_time_bins(ms, 15.0))), values(full_ps)) > sum(ms -> length(unique(ms[:scan_name])), values(full_ps))
+        order(ms, layer) = permutedims(parent(ms[layer]), dimnum(ms[layer], (XRadio.dimtype(:frequency), Ti, XRadio.BaselineID, XRadio.Polarization)))
+        for (key, full) in pairs(full_ps)
+            avg = avg_ps[key]
+            labels = BPFitter.scan_time_bins(full, 15.0)
+            bins = unique(labels)
+            @test length(XRadio.frequencies(avg)) == 1
+            @test length(XRadio.times(avg)) == length(bins)
+            @test XRadio.baselines(avg) == XRadio.baselines(full)
+            V, W, F = order(full, :visibility), order(full, :weight), order(full, :flag)
+            Va = order(avg, :visibility)
+            relerr = Float64[]
+            for (k, bin) in pairs(bins), b in axes(V, 3), p in axes(V, 4)
+                use = [(c, i) for c in axes(V, 1), i in findall(==(bin), labels) if !F[c, i, b, p] && W[c, i, b, p] > 0]
+                isempty(use) && continue
+                mean_ = sum(W[c, i, b, p] * V[c, i, b, p] for (c, i) in use) / sum(W[c, i, b, p] for (c, i) in use)
+                push!(relerr, abs(Va[1, k, b, p] - mean_) / abs(mean_))
+            end
+            @test !isempty(relerr) && maximum(relerr) < 1.0e-5
+        end
         rm(exported)
         redirect_stdout(devnull) do
             BPFitter.run_command("apply", campaign, ["T"])

@@ -112,6 +112,8 @@ bpfit/track1/                     # output = "bpfit/{track}"
   simulated_overrides.toml        # sefd, with ngehtsim overrides
 data/bpcal/track1/                # corrected = "data/bpcal/{track}"
   hops_track1_SRC1_bpcal.uvfits   # apply and run, named by export_name
+data/bpcal_avg/track1/            # averaged = "data/bpcal_avg/{track}"
+  hops_track1_SRC1_bpcal_avg.uvfits  # apply and run, named by averaged_name
 ```
 
 ### What `bpfit solve` does
@@ -231,7 +233,9 @@ A new campaign usually goes through these steps, one track at a time.
    suggestions](#reviewing-break-suggestions)). Add the breaks you accept to the
    track's `breaks` and solve again.
 6. **Apply.** `bpfit apply campaign.toml <track>` writes one corrected uvfits
-   per source to `corrected`, from the solution `solve` saved.
+   per source to `corrected`, from the solution `solve` saved, and with
+   `averaged` set, a copy of each averaged over the band and over
+   `average_seconds` within each scan.
 
 Once a campaign file is settled, `bpfit run campaign.toml` repeats steps 3, 4
 and 6 for every track.
@@ -274,6 +278,9 @@ Track keys:
 | `output` | where solutions, tables and plots go |
 | `corrected` | where `apply` writes the corrected uvfits; leave out to write none |
 | `export_name` | name of each corrected file, with `{track}` and `{source}` |
+| `averaged` | where `apply` writes each corrected file averaged over the band and over `average_seconds` within each scan; leave out to write none |
+| `averaged_name` | name of each averaged file, with `{track}` and `{source}` (default `hops_{track}_{source}_bpcal_avg.uvfits`) |
+| `average_seconds` | length of the time bins of the averaged files, counted from each scan's first sample; a scan's last bin may be shorter (default 10) |
 | `label` | the value of `{label}` in paths (default: the track name) |
 | `ref_ant` | the station the bandpass gauge is pinned to (default: the station on the most scans among those without a break) |
 | `breaks` | station => hours at which its bandpass is cut, measured from UT midnight before the track's first sample |

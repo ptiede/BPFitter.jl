@@ -197,16 +197,58 @@ end
     export_track(cfg, s::TrackSolve) -> Vector{String}
 
 One corrected uvfits per source under `cfg.corrected`, named by
-`cfg.export_name`. Splitting after the joint solve keeps each output the shape
-its input had, while the bandpass applied is the one every source constrained.
+`cfg.export_name`, and with `cfg.averaged` set, a copy of each averaged over
+the band and over `cfg.average_seconds` within each scan
+([`scan_time_bins`](@ref)) under `cfg.averaged`, named by `cfg.averaged_name`.
+Splitting after the joint solve keeps each output the shape its input had,
+while the bandpass applied is the one every source constrained. Returns the
+paths written.
 """
 function export_track(cfg::TrackConfig, s::TrackSolve)
     isnothing(cfg.corrected) && error("track $(cfg.name) sets no `corrected` folder to export to")
     mkpath(cfg.corrected)
-    return map(track_sources(s.corrected)) do src
+    isnothing(cfg.averaged) || mkpath(cfg.averaged)
+    written = String[]
+    for src in track_sources(s.corrected)
+        ps = filter(ms -> source_name(ms) == src, s.corrected)
         out = joinpath(cfg.corrected, replace(cfg.export_name, "{source}" => src))
-        write_uvfits(out, filter(ms -> source_name(ms) == src, s.corrected); overwrite = true)
+        write_uvfits(out, ps; overwrite = true)
         @info "wrote" out
-        out
+        push!(written, out)
+        isnothing(cfg.averaged) && continue
+        avg = joinpath(cfg.averaged, replace(cfg.averaged_name, "{source}" => src))
+        write_uvfits(avg, band_and_time_average(ps, cfg.average_seconds); overwrite = true)
+        @info "wrote" avg
+        push!(written, avg)
     end
+    return written
+end
+
+"""
+    band_and_time_average(ps, Δt) -> ProcessingSet
+
+`ps` averaged over `Δt`-second bins within each scan ([`scan_time_bins`](@ref))
+and then over all channels of each spectral window, without its system
+temperatures. `ps` is left as it is.
+"""
+function band_and_time_average(ps, Δt)
+    timed = average(ps, ms -> scan_time_bins(ms, Δt))
+    # Stated per channel, the system temperatures cannot be averaged over the
+    # band; the uvfits files do not carry them.
+    foreach(ms -> delete!(DimensionalData.branches(ms), :system_calibration), values(timed))
+    return average(timed, ByChannel(_ -> :band))
+end
+
+"""
+    scan_time_bins(ms, Δt) -> Vector
+
+One `XRadio.average` label per time sample of `ms`: its scan and the
+`Δt`-second bin it falls in, counted from the scan's first sample. A scan's
+last bin may be shorter than `Δt`.
+"""
+function scan_time_bins(ms, Δt)
+    t = times(ms)
+    scan = collect(ms[:scan_name])
+    start = Dict(sc => minimum(t[scan .== sc]) for sc in unique(scan))
+    return [(sc, floor(Int, (ti - start[sc]) / Δt)) for (sc, ti) in zip(scan, t)]
 end
