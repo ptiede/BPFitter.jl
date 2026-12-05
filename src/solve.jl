@@ -65,21 +65,30 @@ end
 const SCAN_RATE_WINDOW = (-0.05, 0.05)
 
 # The bandpass is applied scan by scan, so only one scan's corrected copy exists
-# at a time. Which feeds of each station the fringe searches detected
-# ([`scan_detections`](@ref)) goes into the solution's `info`, which is saved
-# with it.
-function fit_scan_delays(sol, ps)
+# at a time. Only accepted detections enter the closure. Which feeds of each
+# station the fringe searches detected ([`scan_detections`](@ref)) goes into the
+# solution's `info`, which is saved with it.
+function fit_scan_delays(sol, ps; loss = Gustavo.Fring.LeastSquares())
     search = FringeSearch(; rate_window = SCAN_RATE_WINDOW)
     searches = reduce(vcat, values(mapsets(g -> fit(search, calibrate(sol, g)), groupby(ps, ByScan()))))
-    delays = fit(FringeClosure(; model = scan_delay_model()), searches)
+    delays = fit(FringeClosure(; model = scan_delay_model(), closure = Stationization(; loss)), map(accepted_only, searches))
     found = scan_detections(searches)
     info = merge(delays.info, (; detected_station = found.station, detected_scan = found.scan, detected_feeds = found.feeds))
     return CalibrationSolution(delays.geom, delays.name, delays.components, info; spec = delays.spec)
 end
 
-# The detection threshold of `FringeClosure`'s default `Stationization`: cells
-# above it carry a thousandfold σ in the closure and barely enter the fit.
+# The detection threshold of `FringeClosure`'s default `Stationization`.
 const DETECTION_PFA = 1.0e-4
+
+# A copy of the fringe search `s` in which only its accepted detections
+# (`pfa ≤ DETECTION_PFA`) are valid; the closure builds no row for an invalid
+# cell. A rejected detection would enter at a thousandfold σ, and an outlier
+# mixture would count it among the outliers whatever its value.
+function accepted_only(s)
+    s = deepcopy(s)
+    parent(s[:valid]) .&= parent(s[:pfa]) .<= DETECTION_PFA
+    return s
+end
 
 """
     scan_detections(searches) -> NamedTuple
@@ -169,7 +178,8 @@ end
 # `nothing` for a track configured without them.
 function track_delays(track::Track, setup)
     track.cfg.scan_delays || return nothing
-    return fit_scan_delays(fit(Bandpass(; model = setup.shape, setup.gauge), filter(in_solve(track.cfg), track.ps)), track.ps)
+    first_pass = fit(Bandpass(; model = setup.shape, setup.gauge), filter(in_solve(track.cfg), track.ps))
+    return fit_scan_delays(first_pass, track.ps; loss = track.cfg.closure_loss)
 end
 
 # The per-integration phases and amplitudes of `ps`, or `nothing` for a track

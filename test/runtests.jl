@@ -136,6 +136,7 @@ end
             scan_flags = [{ stations = ["ST", "SP"], scan = "X_1" }]
             time_flags = { ST = [[2.5, 2.6], [3, 3.1]] }
             apply_only_sources = ["VARIABLE"]
+            closure_loss = "outlier_mixture"
             """
         )
         c = read_campaign(path)
@@ -153,6 +154,8 @@ end
         @test b.time_flags == Dict("ST" => [(2.5, 2.6), (3.0, 3.1)])
         @test isempty(a.time_flags)
         @test b.apply_only_sources == ["VARIABLE"]
+        @test a.closure_loss isa Gustavo.Fring.LeastSquares
+        @test b.closure_loss isa Gustavo.Fring.OutlierMixture
         @test c.search.alpha == 1.0e-4
         @test c.search.min_F == 40.0 && c.search.min_shape_deg == 2.0 && c.search.min_scatter_percent == 5.0 && c.search.tries == 4
         @test c.sefd.stations == Dict("AA" => "ALMA")
@@ -188,6 +191,7 @@ end
         reversed = write_campaign(mktempdir(), "[tracks.A]\ndata = \"d\"\noutput = \"o\"\ntime_flags = { ST = [[3.1, 3.0]] }\n")
         @test_throws "time_flags.ST of track A: a window must be [first, last] hours" read_campaign(reversed)
         @test_throws "`average_seconds` must be a positive number" read_campaign(write_campaign(mktempdir(), "[tracks.A]\ndata = \"d\"\noutput = \"o\"\naverage_seconds = 0\n"))
+        @test_throws "`closure_loss` must be one of \"least_squares\", \"soft_l1\"" read_campaign(write_campaign(mktempdir(), "[tracks.A]\ndata = \"d\"\noutput = \"o\"\nclosure_loss = \"l2\"\n"))
 
         mkpath(joinpath(dir, "out", "B"))
         write(joinpath(dir, "out", "B", "breaks.toml"), "[breaks]\nST = [20.5]\n")
@@ -357,6 +361,10 @@ end
         # Per-scan terms over channel groups solve beside the bandpass.
         terms = read_campaign(write_campaign(dir, campaign_body("breaks = { BB = [$h] }\nscan_terms = { BB = [[1, 4], [5, 8]] }")))["T"]
         @test 0.8 < χ²(solve_track(prepare_track(terms))) < 1.25
+        mixture = read_campaign(write_campaign(dir, campaign_body("breaks = { BB = [$h] }\nclosure_loss = \"outlier_mixture\"")))["T"]
+        mixed = solve_track(prepare_track(mixture))
+        @test occursin("OutlierMixture", mixed.delays.spec)
+        @test 0.8 < χ²(mixed) < 1.25
         unbroken = solve_track(track; breaks = Dict{String, Vector{Float64}}())
         # The feeds each station was detected on travel with the delay solution.
         info = unbroken.delays.info
@@ -434,6 +442,9 @@ end
         # AP–AZ is detected on both feeds, AZ–JC on feed 1; AP–JC is above the threshold.
         @test d.station == ["AP", "AZ", "JC"] && all(==("X_1"), d.scan)
         @test d.feeds == [1 1; 1 1; 1 0]
+        # The closure sees only the accepted detections, and the search keeps them all.
+        @test parent(BPFitter.accepted_only(s)[:valid]) == (pfa .<= BPFitter.DETECTION_PFA)
+        @test all(parent(s[:valid]))
     end
 
     @testset "adhoc amplitudes on a synthetic track" begin

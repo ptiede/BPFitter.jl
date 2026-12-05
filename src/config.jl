@@ -148,6 +148,8 @@ Reduction:
   corrected with the solved bandpass and exported.
 - `scan_delays`: fit a delay per station and scan after a first solve and solve
   again on the delay-corrected data.
+- `closure_loss`: the loss with which `FringeClosure` turns the per-scan fringe
+  detections into station delays and rates, one of [`CLOSURE_LOSSES`](@ref).
 - `adhoc`: fit a phase and a log-amplitude per station and integration in each
   scan (`Gustavo.Adhoc`) on the delay-corrected data and solve the bandpass on
   the data they correct. Each scan's mean log-amplitude, weighted by the
@@ -161,7 +163,7 @@ Reduction:
 - `priors`: [`BandpassPriors`](@ref).
 - `watch_stations`: stations whose baselines get before/after plots.
 """
-struct TrackConfig{B, Q, P}
+struct TrackConfig{B, Q, P, L}
     name::String
     data::String
     antab::Union{Nothing, String}
@@ -182,6 +184,7 @@ struct TrackConfig{B, Q, P}
     apply_only_sources::Vector{String}
     apply_only_scans::Vector{String}
     scan_delays::Bool
+    closure_loss::L
     adhoc::Bool
     scan_terms::Dict{String, Vector{UnitRange{Int}}}
     quantization_efficiency::Q
@@ -216,7 +219,7 @@ const TRACK_KEYS = (
     "label", "data", "antab", "apriori", "output", "corrected", "export_name", "averaged",
     "averaged_name", "average_seconds", "ref_ant", "breaks",
     "feed_flags", "station_flags", "scan_flags", "time_flags", "skip_sources", "apply_only_sources",
-    "apply_only_scans", "scan_delays", "adhoc", "scan_terms", "quantization_efficiency", "priors",
+    "apply_only_scans", "scan_delays", "closure_loss", "adhoc", "scan_terms", "quantization_efficiency", "priors",
     "watch_stations",
 )
 const TOP_KEYS = ("defaults", "tracks", "breaks", "sefd")
@@ -293,12 +296,34 @@ function _track_config(name, t, root)
         String.(get(t, "apply_only_sources", String[])),
         String.(get(t, "apply_only_scans", String[])),
         get(t, "scan_delays", true),
+        _closure_loss(get(t, "closure_loss", "least_squares"), name),
         get(t, "adhoc", false),
         Dict{String, Vector{UnitRange{Int}}}(String(st) => [g[1]:g[2] for g in groups] for (st, groups) in get(t, "scan_terms", Dict())),
         q isa AbstractDict ? Dict(String(k) => v for (k, v) in q) : q,
         priors,
         String.(get(t, "watch_stations", String[])),
     )
+end
+
+"""
+    CLOSURE_LOSSES
+
+The `closure_loss` values of a campaign file and the `Gustavo.Fring` losses they
+select: `least_squares` (the default), `soft_l1`, `huber`, `cauchy` and
+`outlier_mixture`.
+"""
+const CLOSURE_LOSSES = (
+    least_squares = Gustavo.Fring.LeastSquares(),
+    soft_l1 = Gustavo.Fring.SoftL1(),
+    huber = Gustavo.Fring.Huber(),
+    cauchy = Gustavo.Fring.Cauchy(),
+    outlier_mixture = Gustavo.Fring.OutlierMixture(),
+)
+
+function _closure_loss(name, track)
+    name isa AbstractString && haskey(CLOSURE_LOSSES, Symbol(name)) ||
+        error("track $track: `closure_loss` must be one of $(join(repr.(string.(keys(CLOSURE_LOSSES))), ", ")), not $(repr(name))")
+    return CLOSURE_LOSSES[Symbol(name)]
 end
 
 function _average_seconds(Δt, track)

@@ -290,7 +290,8 @@ Track keys:
 | `time_flags` | station => `[first, last]` windows in hours, measured as `breaks` are, in which all its baselines are flagged; a window holding none of the station's samples is an error |
 | `skip_sources` | sources left out of the track |
 | `apply_only_sources`, `apply_only_scans` | left out of the solve, but corrected with the solved bandpass and exported |
-| `scan_delays` | fit a delay per station and scan between two bandpass solves (default `true`) |
+| `scan_delays` | fit a delay per station and scan between two bandpass solves (default `true`), from the fringe detections with a false-alarm probability of at most 10⁻⁴ |
+| `closure_loss` | how the per-scan fringe detections are combined into station delays and rates (Gustavo's `FringeClosure`): `least_squares` (default), `soft_l1`, `huber`, `cauchy`, or `outlier_mixture`, which models each detection as either fit by the stations, with its noise plus a fitted floor, or spread over the search window, and lists in the log the detections it judges unexplained |
 | `adhoc` | fit a phase and a log-amplitude per station and integration in each scan (Gustavo's `Adhoc`) on the delay-corrected data, before the bandpass solve (default `false`); each scan's mean log-amplitude, weighted by the information the data carry on each gain, stays with the source, so this removes a station's amplitude change within a scan but not one between scans |
 | `scan_terms` | station => channel groups over which a phase level and a delay are fit per scan beside its bandpass, for a station whose phase slope restarts at fixed channel blocks and changes from scan to scan; the groups cover the band from channel 1, and a one-channel group's channel is best flagged |
 | `quantization_efficiency` | a number, or station => number, for the a-priori amplitude calibration (default 1) |
