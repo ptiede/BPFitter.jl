@@ -160,8 +160,6 @@ end
         @test BPFitter.CLOSURE_LOSSES.peak_mixture.peak_height
         @test a.tsys isa Gustavo.ScanMean
         @test b.tsys isa BPFitter.ScanMeanElseLinear
-        @test a.tsys_margin == 3600.0
-        @test_throws "`tsys_margin_minutes` must be a nonnegative number" read_campaign(write_campaign(mktempdir(), "[tracks.A]\ndata = \"d\"\noutput = \"o\"\ntsys_margin_minutes = -5\n"))
         @test c.search.alpha == 1.0e-4
         @test c.search.min_F == 40.0 && c.search.min_shape_deg == 2.0 && c.search.min_scatter_percent == 5.0 && c.search.tries == 4
         @test c.sefd.stations == Dict("AA" => "ALMA")
@@ -319,12 +317,12 @@ end
         write_track(dir; nscans = 6)
         ps = BPFitter.load_track(dir)
         sefd = Dict("AA" => [100.0, 110.0, 105.0, 2000.0, 95.0, 100.0], "BB" => fill(400.0, 6), "CC" => [900.0, 950.0, 1000.0, 1050.0, 1100.0, 1150.0])
-        XRadio.read_antab!(ps, write_antab(joinpath(dir, "T.AN"), sefd; nscans = 6); ifs = BPFitter.channel_ifs(ps))
-        odd = sefd_outliers(ps)
+        antab = Gustavo.read_antab(write_antab(joinpath(dir, "T.AN"), sefd; nscans = 6))
+        odd = sefd_outliers(ps, antab)
         @test [(r.station, r.scan) for r in odd] == [("AA", "SRC_4")]
         @test only(odd).sefd ≈ 2000.0
         @test only(odd).typical ≈ 102.5
-        @test isempty(sefd_outliers(ps; factor = 25.0))
+        @test isempty(sefd_outliers(ps, antab; factor = 25.0))
     end
 
     @testset "breaks, solve and apply on a synthetic track" begin

@@ -163,9 +163,6 @@ Reduction:
 - `tsys`: how `Gustavo.apriori_calibrate!` places the ANTAB system
   temperatures on the visibilities, one of [`TSYS_RULES`](@ref); `nothing`
   when `apriori` is `false`.
-- `tsys_margin`: how far (s) outside each scan the ANTAB rows are read, so
-  that an interpolating `tsys` rule has rows either side of a scan that holds
-  none.
 - `priors`: [`BandpassPriors`](@ref).
 - `watch_stations`: stations whose baselines get before/after plots.
 """
@@ -195,7 +192,6 @@ struct TrackConfig{B, Q, T, P, L}
     scan_terms::Dict{String, Vector{UnitRange{Int}}}
     quantization_efficiency::Q
     tsys::T
-    tsys_margin::Float64
     priors::P
     watch_stations::Vector{String}
 end
@@ -227,7 +223,7 @@ const TRACK_KEYS = (
     "label", "data", "antab", "apriori", "output", "corrected", "export_name", "averaged",
     "averaged_name", "average_seconds", "ref_ant", "breaks",
     "feed_flags", "station_flags", "scan_flags", "time_flags", "skip_sources", "apply_only_sources",
-    "apply_only_scans", "scan_delays", "closure_loss", "adhoc", "scan_terms", "quantization_efficiency", "tsys", "tsys_margin_minutes", "priors",
+    "apply_only_scans", "scan_delays", "closure_loss", "adhoc", "scan_terms", "quantization_efficiency", "tsys", "priors",
     "watch_stations",
 )
 const TOP_KEYS = ("defaults", "tracks", "breaks", "sefd")
@@ -282,7 +278,7 @@ function _track_config(name, t, root)
     apriori = get(t, "apriori", true)
     apriori isa Bool || error("track $name: `apriori` must be true or false, not $(repr(apriori))")
     if !apriori
-        for k in ("antab", "quantization_efficiency", "tsys", "tsys_margin_minutes")
+        for k in ("antab", "quantization_efficiency", "tsys")
             haskey(t, k) && error("track $name sets `apriori = false`, which reads no ANTAB file, and also `$k`; remove one")
         end
     end
@@ -309,7 +305,6 @@ function _track_config(name, t, root)
         Dict{String, Vector{UnitRange{Int}}}(String(st) => [g[1]:g[2] for g in groups] for (st, groups) in get(t, "scan_terms", Dict())),
         q isa AbstractDict ? Dict(String(k) => v for (k, v) in q) : q,
         apriori ? _tsys_rule(get(t, "tsys", "scan_mean"), name) : nothing,
-        _tsys_margin(get(t, "tsys_margin_minutes", 60), name),
         priors,
         String.(get(t, "watch_stations", String[])),
     )
@@ -372,11 +367,6 @@ function _tsys_rule(name, track)
     name isa AbstractString && haskey(TSYS_RULES, Symbol(name)) ||
         error("track $track: `tsys` must be one of $(join(repr.(string.(keys(TSYS_RULES))), ", ")), not $(repr(name))")
     return TSYS_RULES[Symbol(name)]
-end
-
-function _tsys_margin(minutes, track)
-    minutes isa Real && minutes >= 0 || error("track $track: `tsys_margin_minutes` must be a nonnegative number of minutes, not $(repr(minutes))")
-    return 60.0 * minutes
 end
 
 function _average_seconds(Δt, track)
