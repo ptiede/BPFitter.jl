@@ -38,12 +38,13 @@ function dead_channels(ps; threshold = 0.2)
 end
 
 """
-    sefd_outliers(ps; factor = 3.0, neighbors = 2) -> Vector{NamedTuple}
+    sefd_outliers(ps, antab; ifs = channel_ifs(ps), factor = 3.0, neighbors = 2) -> Vector{NamedTuple}
 
 Scans whose ANTAB SEFD stands apart from the station's other scans of the same
-source. `ps` must hold the system temperatures and gain curves
-`XRadio.read_antab!` writes. A station's SEFD in a scan it has data in is the
-median Tsys/DPFU of the ANTAB rows inside the scan, over receptors and IFs.
+source, from `antab`, a file `Gustavo.read_antab` has parsed, with `ifs` as
+`Gustavo.apriori_calibrate!` takes it. A station's SEFD in a scan it has data
+in is the median Tsys/DPFU of the ANTAB rows inside the scan, over receptors and
+IFs.
 Opacity makes the SEFD depend strongly on elevation, so each scan is compared
 only with scans of the same source close to it in time, which are at similar
 elevations. A `(station, scan, hour, sefd, typical)` row is returned for every
@@ -51,15 +52,23 @@ scan more than `factor` from `typical`, the median of the `2·neighbors` such
 scans nearest it (`neighbors` on either side away from the ends). Such a row is
 usually a failed measurement; flag the scan with `scan_flags`.
 """
-function sefd_outliers(ps; factor = 3.0, neighbors = 2)
+function _scan_rows(T, ms)
+    meta = DimensionalData.metadata(dims(ms, Ti))
+    half = haskey(meta, :integration_time) ? meta[:integration_time].value / 2 : 0.0
+    lo, hi = extrema(XRadio.times(ms))
+    inside = findall(t -> lo - half <= t <= hi + half, lookup(T, XRadio.TimeSystemCal))
+    return T[XRadio.TimeSystemCal(inside)]
+end
+
+function sefd_outliers(ps, antab; ifs = channel_ifs(ps), factor = 3.0, neighbors = 2)
     A, R = XRadio.AntennaName, XRadio.ReceptorLabel
     origin = track_origin(ps)
     series = Dict{Tuple{String, String}, Vector{@NamedTuple{scan::String, hour::Float64, sefd::Float64}}}()
     for g in values(groupby(ps, ByScan()))
         by_station = Dict{String, Vector{Float64}}()
         for ms in values(g)
-            T = XRadio.system_temperatures(ms)
-            dpfu = XRadio.gaincurves(ms)[:sensitivity]
+            T = _scan_rows(XRadio.system_temperatures(ms, antab; ifs), ms)
+            dpfu = XRadio.gaincurves(ms, antab)[:sensitivity]
             on_scan = ms_stations(ms)
             for a in intersect(lookup(T, A), lookup(dpfu, A)), r in lookup(T, R)
                 String(a) in on_scan || continue
@@ -127,8 +136,7 @@ function inspect_track(io::IO, cfg::TrackConfig)
         end
     end
     if cfg.apriori && isfile(antab)
-        XRadio.read_antab!(ps, antab; ifs = channel_ifs(ps))
-        odd = sefd_outliers(ps)
+        odd = sefd_outliers(ps, Gustavo.read_antab(antab))
         if !isempty(odd)
             println(io, "\nscans whose SEFD (Tsys/DPFU) is more than 3× above or below that of the station's nearby scans of the same source (look, then flag with `scan_flags`):")
             for r in odd
