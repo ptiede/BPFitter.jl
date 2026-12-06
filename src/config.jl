@@ -148,6 +148,8 @@ Reduction:
   corrected with the solved bandpass and exported.
 - `scan_delays`: fit a delay per station and scan after a first solve and solve
   again on the delay-corrected data.
+- `closure_loss`: the loss with which `FringeClosure` turns the per-scan fringe
+  detections into station delays and rates, one of [`CLOSURE_LOSSES`](@ref).
 - `adhoc`: fit a phase and a log-amplitude per station and integration in each
   scan (`Gustavo.Adhoc`) on the delay-corrected data and solve the bandpass on
   the data they correct. Each scan's mean log-amplitude, weighted by the
@@ -158,10 +160,13 @@ Reduction:
   phase level and a delay per scan beside its bandpass.
 - `quantization_efficiency`: a number, or station => number, for
   `Gustavo.apriori_calibrate!`; `nothing` when `apriori` is `false`.
+- `tsys`: how `Gustavo.apriori_calibrate!` places the ANTAB system
+  temperatures on the visibilities, one of [`TSYS_RULES`](@ref); `nothing`
+  when `apriori` is `false`.
 - `priors`: [`BandpassPriors`](@ref).
 - `watch_stations`: stations whose baselines get before/after plots.
 """
-struct TrackConfig{B, Q, P}
+struct TrackConfig{B, Q, T, P, L}
     name::String
     data::String
     antab::Union{Nothing, String}
@@ -182,9 +187,11 @@ struct TrackConfig{B, Q, P}
     apply_only_sources::Vector{String}
     apply_only_scans::Vector{String}
     scan_delays::Bool
+    closure_loss::L
     adhoc::Bool
     scan_terms::Dict{String, Vector{UnitRange{Int}}}
     quantization_efficiency::Q
+    tsys::T
     priors::P
     watch_stations::Vector{String}
 end
@@ -216,7 +223,7 @@ const TRACK_KEYS = (
     "label", "data", "antab", "apriori", "output", "corrected", "export_name", "averaged",
     "averaged_name", "average_seconds", "ref_ant", "breaks",
     "feed_flags", "station_flags", "scan_flags", "time_flags", "skip_sources", "apply_only_sources",
-    "apply_only_scans", "scan_delays", "adhoc", "scan_terms", "quantization_efficiency", "priors",
+    "apply_only_scans", "scan_delays", "closure_loss", "adhoc", "scan_terms", "quantization_efficiency", "tsys", "priors",
     "watch_stations",
 )
 const TOP_KEYS = ("defaults", "tracks", "breaks", "sefd")
@@ -271,7 +278,7 @@ function _track_config(name, t, root)
     apriori = get(t, "apriori", true)
     apriori isa Bool || error("track $name: `apriori` must be true or false, not $(repr(apriori))")
     if !apriori
-        for k in ("antab", "quantization_efficiency")
+        for k in ("antab", "quantization_efficiency", "tsys")
             haskey(t, k) && error("track $name sets `apriori = false`, which reads no ANTAB file, and also `$k`; remove one")
         end
     end
@@ -293,12 +300,73 @@ function _track_config(name, t, root)
         String.(get(t, "apply_only_sources", String[])),
         String.(get(t, "apply_only_scans", String[])),
         get(t, "scan_delays", true),
+        _closure_loss(get(t, "closure_loss", "least_squares"), name),
         get(t, "adhoc", false),
         Dict{String, Vector{UnitRange{Int}}}(String(st) => [g[1]:g[2] for g in groups] for (st, groups) in get(t, "scan_terms", Dict())),
         q isa AbstractDict ? Dict(String(k) => v for (k, v) in q) : q,
+        apriori ? _tsys_rule(get(t, "tsys", "scan_mean"), name) : nothing,
         priors,
         String.(get(t, "watch_stations", String[])),
     )
+end
+
+"""
+    CLOSURE_LOSSES
+
+The `closure_loss` values of a campaign file and the `Gustavo.Fring` losses they
+select: `least_squares` (the default), `soft_l1`, `huber`, `cauchy`,
+`outlier_mixture`, and `peak_mixture`, the mixture that also reads each
+detection's peak height to tell noise peaks from faults.
+"""
+const CLOSURE_LOSSES = (
+    least_squares = Gustavo.Fring.LeastSquares(),
+    soft_l1 = Gustavo.Fring.SoftL1(),
+    huber = Gustavo.Fring.Huber(),
+    cauchy = Gustavo.Fring.Cauchy(),
+    outlier_mixture = Gustavo.Fring.OutlierMixture(),
+    peak_mixture = Gustavo.Fring.OutlierMixture(; peak_height = true),
+)
+
+function _closure_loss(name, track)
+    name isa AbstractString && haskey(CLOSURE_LOSSES, Symbol(name)) ||
+        error("track $track: `closure_loss` must be one of $(join(repr.(string.(keys(CLOSURE_LOSSES))), ", ")), not $(repr(name))")
+    return CLOSURE_LOSSES[Symbol(name)]
+end
+
+"""
+    ScanMeanElseLinear()
+
+A `Gustavo.TsysPlacement`: `Gustavo.ScanMean` for a scan that holds a system
+temperature row, and `Gustavo.LinearInTime` for one that holds none.
+"""
+struct ScanMeanElseLinear <: Gustavo.TsysPlacement end
+
+function Gustavo.place_tsys(::ScanMeanElseLinear, rows, values, times, scans, half)
+    inside = Gustavo.place_tsys(Gustavo.ScanMean(), rows, values, times, scans, half)
+    between = Gustavo.place_tsys(Gustavo.LinearInTime(), rows, values, times, scans, half)
+    return ifelse.(isnan.(inside), between, inside)
+end
+
+"""
+    TSYS_RULES
+
+The `tsys` values of a campaign file and the `Gustavo.TsysPlacement` rules they
+select: `scan_mean` (the default) averages the system temperatures inside each
+scan, `linear` interpolates between the rows either side of each visibility, and
+`scan_mean_else_linear` ([`ScanMeanElseLinear`](@ref)) does the first where a
+scan holds a row and the second where it holds none. A station-scan given no
+system temperature is flagged.
+"""
+const TSYS_RULES = (
+    scan_mean = Gustavo.ScanMean(),
+    linear = Gustavo.LinearInTime(),
+    scan_mean_else_linear = ScanMeanElseLinear(),
+)
+
+function _tsys_rule(name, track)
+    name isa AbstractString && haskey(TSYS_RULES, Symbol(name)) ||
+        error("track $track: `tsys` must be one of $(join(repr.(string.(keys(TSYS_RULES))), ", ")), not $(repr(name))")
+    return TSYS_RULES[Symbol(name)]
 end
 
 function _average_seconds(Δt, track)
