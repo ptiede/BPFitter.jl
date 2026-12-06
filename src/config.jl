@@ -124,6 +124,9 @@ Paths:
 - `output`: where solutions, tables and plots go.
 - `corrected`: where the corrected uvfits go, named by `export_name` with
   `{track}` and `{source}` filled in; `nothing` writes none.
+- `averaged`: where a copy of each corrected uvfits averaged over the band and
+  over `average_seconds` within each scan goes, named by `averaged_name`;
+  `nothing` writes none.
 
 Reduction:
 - `apriori`: whether the visibilities are put in janskys from the ANTAB SEFDs.
@@ -166,6 +169,9 @@ struct TrackConfig{B, Q, P}
     output::String
     corrected::Union{Nothing, String}
     export_name::String
+    averaged::Union{Nothing, String}
+    averaged_name::String
+    average_seconds::Float64
     ref_ant::Union{Nothing, String}
     breaks::B
     feed_flags::Dict{String, Dict{Int, Vector{Int}}}
@@ -207,7 +213,8 @@ Base.getindex(c::Campaign, name::AbstractString) = haskey(c.tracks, name) ? c.tr
 track_names(c::Campaign) = c.order
 
 const TRACK_KEYS = (
-    "label", "data", "antab", "apriori", "output", "corrected", "export_name", "ref_ant", "breaks",
+    "label", "data", "antab", "apriori", "output", "corrected", "export_name", "averaged",
+    "averaged_name", "average_seconds", "ref_ant", "breaks",
     "feed_flags", "station_flags", "scan_flags", "time_flags", "skip_sources", "apply_only_sources",
     "apply_only_scans", "scan_delays", "adhoc", "scan_terms", "quantization_efficiency", "priors",
     "watch_stations",
@@ -273,6 +280,9 @@ function _track_config(name, t, root)
         name, place(required("data")), haskey(t, "antab") ? place(t["antab"]) : nothing, apriori, output,
         haskey(t, "corrected") ? place(t["corrected"]) : nothing,
         fill_in(get(t, "export_name", "hops_{track}_{source}_bpcal.uvfits")),
+        haskey(t, "averaged") ? place(t["averaged"]) : nothing,
+        fill_in(get(t, "averaged_name", "hops_{track}_{source}_bpcal_avg.uvfits")),
+        _average_seconds(get(t, "average_seconds", 10.0), name),
         get(t, "ref_ant", nothing),
         breaks,
         Dict{String, Dict{Int, Vector{Int}}}(String(st) => Dict{Int, Vector{Int}}(parse(Int, string(f)) => Int.(c) for (f, c) in feeds) for (st, feeds) in get(t, "feed_flags", Dict())),
@@ -289,6 +299,11 @@ function _track_config(name, t, root)
         priors,
         String.(get(t, "watch_stations", String[])),
     )
+end
+
+function _average_seconds(Δt, track)
+    Δt isa Real && Δt > 0 || error("track $track: `average_seconds` must be a positive number of seconds, not $(repr(Δt))")
+    return Float64(Δt)
 end
 
 function _window(w, where)
