@@ -1,6 +1,6 @@
 """Write an ANTAB file of ngehtsim's simulated a-priori SEFDs for one track.
 
-For each station, scan and IF of the track's HOPS uvfits, the SEFD follows
+For each station, scan and IF of the track's uvfits, the SEFD follows
 ngehtsim's thermal model (``station_observation._station_terms_from_rows``):
 
     tau  = tau_zenith / sin(el)
@@ -20,7 +20,9 @@ ngehtsim's per-station overrides (T_R_overrides, sideband_ratio_overrides, ...),
 passed to its obs_generator as given.
 
 The file has a DPFU of 1 and a flat gain curve, so the TSYS values read as
-SEFDs, one value per scan and IF, shared by both feeds.
+SEFDs, one value per scan and IF, shared by both feeds. Each IF's SEFD is taken
+at the IF's center frequency, and each station's INDEX names its two feeds by
+the antenna table's POLTYA and POLTYB (R and L, or X and Y).
 
     uv run --project python python python/simulate_antab.py \
         --out sim.AN (--array ARRAY | --sites ALMA,KP,...) [--overrides overrides.toml] \
@@ -68,8 +70,8 @@ def scans(time_mjd, gap_seconds=59.4):
 
 
 def read_rows(path):
-    """The row times (MJD) and antenna indices of a HOPS uvfits, its AN table's names and
-    positions, its IF frequencies and channel width (Hz), and its pointing (RA hours, Dec
+    """The row times (MJD) and antenna indices of a uvfits, its AN table's names, positions and
+    feed letters, its IF center frequencies and bandwidth (Hz), and its pointing (RA hours, Dec
     degrees). Only the header, the random parameters and the AN and FQ tables are read."""
     with fits.open(path, memmap=True) as hdul:
         header = hdul[0].header
@@ -86,23 +88,26 @@ def read_rows(path):
         if np.any(antenna1 < 0) or np.any(antenna2 < 0):
             raise ValueError(f"{path}: a BASELINE refers to an antenna missing from the AN table")
 
+        feeds = [(str(a).strip(), str(b).strip()) for a, b in zip(an["POLTYA"], an["POLTYB"])]
+
         axis = next(k for k in range(2, header["NAXIS"] + 1) if str(header[f"CTYPE{k}"]).strip() == "FREQ")
-        if header[f"NAXIS{axis}"] != 1:
-            raise ValueError(f"{path}: expected one channel per IF, got {header[f'NAXIS{axis}']}")
-        reference = header[f"CRVAL{axis}"] + (1.0 - header[f"CRPIX{axis}"]) * header[f"CDELT{axis}"]
+        nchan = header[f"NAXIS{axis}"]
+        step = header[f"CDELT{axis}"]
+        first_channel = header[f"CRVAL{axis}"] + (1.0 - header[f"CRPIX{axis}"]) * step
         fq = hdul["AIPS FQ"].data
-        freqs = reference + np.asarray(fq["IF FREQ"][0], dtype=float).reshape(-1)
-        width = abs(float(np.asarray(fq["CH WIDTH"][0], dtype=float).reshape(-1)[0]))
+        freqs = first_channel + (nchan - 1) / 2 * step + np.asarray(fq["IF FREQ"][0], dtype=float).reshape(-1)
+        width = nchan * abs(float(np.asarray(fq["CH WIDTH"][0], dtype=float).reshape(-1)[0]))
 
         return (
-            time_mjd, antenna1, antenna2, names, np.asarray(an["STABXYZ"], dtype=float),
+            time_mjd, antenna1, antenna2, names, np.asarray(an["STABXYZ"], dtype=float), feeds,
             freqs, width, float(header["OBSRA"]) / 15.0, float(header["OBSDEC"]),
         )
 
 
 def station_samples(path, stations):
-    """Per station: (time_mjd, elevation_rad) of every row it is on, and the file's IF frequencies."""
-    time_mjd, antenna1, antenna2, names, positions, freqs, width, ra, dec = read_rows(path)
+    """Per station with rows: (time_mjd, elevation_rad) of every row it is on; per station its feed letters;
+    and the file's IF frequencies, bandwidth and pointing."""
+    time_mjd, antenna1, antenna2, names, positions, feeds, freqs, width, ra, dec = read_rows(path)
     geom = station_geometry_from_rows(positions, time_mjd, antenna1, antenna2, ra, dec)
     if geom is None:
         raise ValueError(f"{path}: a station has no position in the antenna table")
@@ -111,10 +116,12 @@ def station_samples(path, stations):
         if name not in stations:
             raise ValueError(f"{path}: station {name} has no ngehtsim site in --stations")
         first, second = antenna1 == i, antenna2 == i
+        if not (first.any() or second.any()):
+            continue
         t = np.concatenate((time_mjd[first], time_mjd[second]))
         el = np.concatenate((geom.elevation1_rad[first], geom.elevation2_rad[second]))
         out[name] = (t, el)
-    return out, freqs, width, ra, dec
+    return out, dict(zip(names, feeds)), freqs, width, ra, dec
 
 
 def read_overrides(path):
@@ -196,8 +203,12 @@ def main():
     freqs = None
     contexts = {}
     rows = {}
+    letters = {}
     for path in args.uvfits:
-        per_station, f, bw, ra, dec = station_samples(path, stations)
+        per_station, feeds, f, bw, ra, dec = station_samples(path, stations)
+        for name, pair in feeds.items():
+            if letters.setdefault(name, pair) != pair:
+                raise ValueError(f"{path}: station {name} has feeds {pair}, and {letters[name]} in another file")
         if freqs is None:
             freqs = f
         elif not np.array_equal(freqs, f):
@@ -221,7 +232,8 @@ def main():
         for name in sorted(rows):
             io.write(f"GAIN {name} ELEV DPFU = 1.0, 1.0 POLY = 1.0 /\n")
         for name in sorted(rows):
-            index = ", ".join(f"'L{i}|R{i}'" for i in range(1, nif + 1))
+            a, b = letters[name]
+            index = ", ".join(f"'{b}{i}|{a}{i}'" for i in range(1, nif + 1))
             io.write(f"TSYS {name} FT = 1.0 TIMEOFF = 0 INDEX = {index} /\n")
             for tm, values in sorted(rows[name]):
                 io.write(f"{antab_time(tm)} " + " ".join(f"{x:.4f}" for x in values) + "\n")
