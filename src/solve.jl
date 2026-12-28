@@ -75,7 +75,7 @@ function fit_scan_delays(sol, ps; loss = Gustavo.Fring.LeastSquares())
     delays = fit(FringeClosure(; model = scan_delay_model(), closure = Stationization(; loss)), searches)
     found = scan_detections(searches)
     info = merge(delays.info, (; detected_station = found.station, detected_scan = found.scan, detected_feeds = found.feeds))
-    return CalibrationSolution(delays.geom, delays.name, delays.components, info; spec = delays.spec)
+    return CalibrationSolution(delays.geom, delays.components, info)
 end
 
 # The detection threshold of `FringeClosure`'s default `Stationization`: cells

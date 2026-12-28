@@ -374,7 +374,7 @@ end
         @test 0.8 < χ²(solve_track(prepare_track(terms))) < 1.25
         mixture = read_campaign(write_campaign(dir, campaign_body("breaks = { BB = [$h] }\nclosure_loss = \"outlier_mixture\"")))["T"]
         mixed = solve_track(prepare_track(mixture))
-        @test occursin("OutlierMixture", mixed.delays.spec)
+        @test haskey(mixed.delays.info, :mixture)
         @test 0.8 < χ²(mixed) < 1.25
         unbroken = solve_track(track; breaks = Dict{String, Vector{Float64}}())
         # The feeds each station was detected on travel with the delay solution.
